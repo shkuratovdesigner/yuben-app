@@ -61,6 +61,7 @@ _MODELS: List[str] = [
     "claude-opus-5-5",
     "claude-sonnet-5-5",
     "claude-haiku-5-5",
+    "claude-fable-5-2",
     "claude-fable-5-1",
     "claude-opus-5",
     "claude-opus-4-8",
@@ -207,7 +208,7 @@ class DirectAnthropicAdapter(AgentAdapter):
         key = _stored_key() if _sdk_version() is not None else None
         if not key:
             return list(_MODELS)
-        digest = key_digest(key)
+        digest = _base_url() + "|" + key_digest(key)
         cached = _model_list_cache.get(digest)
         if cached and (time.time() - cached[0]) < _MODEL_TTL_SECONDS:
             return list(cached[1])
@@ -313,12 +314,13 @@ class DirectAnthropicAdapter(AgentAdapter):
         stored config (fresh per call → thread-safe across concurrent runs);
         ``"default"``/unset falls back to ``_DEFAULT_MODEL``.
         """
-        if model and model != "default":
-            return model
+        if model is not None:
+            return model if model and model != "default" else _DEFAULT_MODEL
         try:
             from app.store import config_store
 
-            cfg_model = config_store.get_config().model
+            config = config_store.get_config()
+            cfg_model = config.model if config.adapter == self.id else None
         except Exception:  # pragma: no cover - config always present in-app
             cfg_model = None
         if cfg_model and cfg_model != "default":
@@ -340,7 +342,9 @@ def _model_info(client: Any, model: str) -> _ModelInfo:
     All fields ``None`` when the lookup fails (offline, old SDK, unknown alias);
     callers then fall back to static rules. Cached for a few minutes.
     """
-    cached = _model_info_cache.get(model)
+    cache_key = "{}|{}|{}".format(getattr(client, "base_url", _base_url()),
+                                 key_digest(getattr(client, "api_key", None)), model)
+    cached = _model_info_cache.get(cache_key)
     if cached and (time.time() - cached[0]) < _MODEL_TTL_SECONDS:
         return cached[1]
     try:
@@ -360,7 +364,7 @@ def _model_info(client: Any, model: str) -> _ModelInfo:
         adaptive=_capability(caps, "thinking", "types", "adaptive", "supported"),
         structured=_capability(caps, "structured_outputs", "supported"),
     )
-    _model_info_cache[model] = (time.time(), result)
+    _model_info_cache[cache_key] = (time.time(), result)
     return result
 
 

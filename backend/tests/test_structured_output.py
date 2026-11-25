@@ -640,7 +640,7 @@ def test_gemini_format_by_model(_openai, model, expected):
 def test_openrouter_format_follows_listed_support(_openai, params, expected):
     client = _OClient()
     adapter = _openai("openrouter", client)
-    oai._model_meta["openrouter"] = {"vendor/model": {"supported_parameters": params}}
+    oai._model_meta[get_adapter("openrouter")._catalog_key()] = {"vendor/model": {"supported_parameters": params}}
     list(adapter.stream(_NARRATIVE, model="vendor/model"))
     assert (_format(client.calls[0]) or {}).get("type") == expected
 
@@ -648,14 +648,14 @@ def test_openrouter_format_follows_listed_support(_openai, params, expected):
 def test_openrouter_unknown_model_gets_no_format(_openai):
     client = _OClient()
     adapter = _openai("openrouter", client)
-    oai._model_meta["openrouter"] = {}
+    oai._model_meta[get_adapter("openrouter")._catalog_key()] = {}
     list(adapter.stream(_NARRATIVE, model="vendor/unlisted"))
     assert "response_format" not in client.calls[0]
 
 
 def test_openrouter_context_window_from_models_list(_openai):
     adapter = _openai("openrouter", _OClient())
-    oai._model_meta["openrouter"] = {"vendor/small": {"context_length": 8192}}
+    oai._model_meta[get_adapter("openrouter")._catalog_key()] = {"vendor/small": {"context_length": 8192}}
     assert adapter.context_window("vendor/small") == 8192
     assert adapter.context_window("vendor/unknown") is None
 
@@ -828,7 +828,7 @@ def test_openrouter_picker_drops_models_without_text_output(monkeypatch):
     }
 
     def live():
-        oai._model_meta["openrouter"] = meta
+        oai._model_meta[get_adapter("openrouter")._catalog_key()] = meta
         return sorted(meta)
 
     monkeypatch.setattr(adapter, "_models_live", live)

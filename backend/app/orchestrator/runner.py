@@ -702,7 +702,9 @@ def run_research_job(
         # Preflight: the model must pass its check for the current settings
         # before any YouTube quota is spent. A check that already passed for
         # this adapter, model, key and cap is reused, not re-run.
+        diagnostics.begin_step("preflight", "")
         failure = preflight(adapter, getattr(request.model, "model", None))
+        diagnostics.note(error=failure)
         if failure:
             raise _CliMissing(
                 "The model check failed, so nothing was searched and no YouTube "

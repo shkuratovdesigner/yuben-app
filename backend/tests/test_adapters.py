@@ -45,6 +45,85 @@ def _completed(returncode=0, stdout="", stderr=""):
     return subprocess.CompletedProcess(args=["claude"], returncode=returncode, stdout=stdout, stderr=stderr)
 
 
+def test_cli_error_ignores_startup_and_shutdown_warnings():
+    err = ('WARN unknown model metadata\n' * 20
+           + 'ERROR: {"error":{"message":"Selected model is not supported"}}\n'
+           + 'WARN MCP shutdown failed\n')
+    assert adapters_base.cli_error_detail("", err, 1) == "Selected model is not supported"
+    assert adapters_base.cli_error_detail("Please sign in", err, 1) == "Please sign in"
+
+
+def test_codex_old_cli_explains_catalog_mismatch(monkeypatch):
+    import app.adapters.cli_agents as mod
+    adapter = get_adapter("codex-cli")
+    monkeypatch.setattr(mod, "which", lambda _: "/bin/codex")
+    monkeypatch.setattr(mod, "run_version", lambda *a, **k: "0.162.1")
+    monkeypatch.setattr(adapter, "_catalog_version", lambda: "0.171.0")
+    monkeypatch.setattr(mod, "run_probe", lambda *a, **k: _completed(
+        1, "", 'WARN metadata\nERROR: {"error":{"message":"Model is not supported"}}'))
+    result = adapter.check_env("gpt-6.2-astra")
+    assert not result["ok"]
+    assert "0.162.1" in result["message"] and "@openai/codex@latest" in result["message"]
+    monkeypatch.setattr(mod, "run_probe", lambda *a, **k: _completed(0, "hello", "WARN metadata"))
+    assert adapter.check_env("older-model")["ok"]
+
+
+@pytest.mark.parametrize("adapter_id", ["openai-api", "gemini-api", "openrouter", "anthropic-api"])
+def test_explicit_default_and_provider_switch_do_not_reuse_saved_model(monkeypatch, adapter_id):
+    from types import SimpleNamespace
+    from app.store import config_store
+    adapter = get_adapter(adapter_id)
+    monkeypatch.setattr(config_store, "get_config", lambda: SimpleNamespace(
+        adapter=adapter_id, model="old-explicit-model"))
+    assert adapter._resolve_model(None) == "old-explicit-model"
+    assert adapter._resolve_model("default") != "old-explicit-model"
+    assert adapter._resolve_model("future-model") == "future-model"
+    monkeypatch.setattr(config_store, "get_config", lambda: SimpleNamespace(
+        adapter="another-provider", model="foreign-model"))
+    assert adapter._resolve_model(None) != "foreign-model"
+
+
+def test_model_cache_is_scoped_to_credentials_and_endpoint(monkeypatch):
+    import app.adapters.openai_compatible as mod
+    adapter = OpenAIAdapter()
+    monkeypatch.setattr(mod, "_model_cache", {})
+    state = {"key": "first", "calls": 0}
+    monkeypatch.setattr(adapter, "_stored_key", lambda: state["key"])
+    def fetch():
+        state["calls"] += 1
+        return ["gpt-model-" + str(state["calls"])]
+    monkeypatch.setattr(adapter, "_models_live", fetch)
+    assert adapter.models() == ["default", "gpt-model-1"]
+    assert adapter.models() == ["default", "gpt-model-1"]
+    state["key"] = "second"
+    assert adapter.models() == ["default", "gpt-model-2"]
+    monkeypatch.setenv("YUBEN_OPENAI_BASE_URL", "https://example.invalid/v1")
+    assert adapter.models() == ["default", "gpt-model-3"]
+
+
+def test_model_catalog_reads_all_sdk_pages(monkeypatch):
+    from types import SimpleNamespace
+    import app.adapters.openai_compatible as mod
+    adapter = OpenAIAdapter()
+    first, last = SimpleNamespace(id="gpt-first"), SimpleNamespace(id="gpt-last")
+    class Pages:
+        data = [first]
+        def __iter__(self):
+            return iter([first, last])
+    client = SimpleNamespace(models=SimpleNamespace(list=lambda: Pages()))
+    client.with_options = lambda **kwargs: client
+    monkeypatch.setattr(mod, "_sdk_version", lambda: "2")
+    monkeypatch.setattr(adapter, "_stored_key", lambda: "test")
+    monkeypatch.setattr(adapter, "_client", lambda key: client)
+    assert adapter._models_live() == ["gpt-first", "gpt-last"]
+
+
+def test_ollama_preserves_explicit_default_named_model(monkeypatch):
+    adapter = OllamaAdapter()
+    monkeypatch.setattr(adapter, "models", lambda: ["default", "different-model"])
+    assert adapter._resolve_model("llama3.2") == "llama3.2"
+
+
 # --- version parsing --------------------------------------------------------
 def test_extract_version_parses_semver():
     assert adapters_base.extract_version("2.1.198 (Claude Code)") == "2.1.198"
@@ -642,10 +721,10 @@ def test_cli_specs_are_well_formed():
 def test_generic_cli_builds_expected_argv():
     """Stdin CLIs keep the prompt out of argv; the model flag only when asked for."""
     codex = get_adapter("codex-cli")
-    assert codex._build_cmd("/bin/codex", "hi", None) == (["/bin/codex", "exec", "-"], "hi")
-    assert codex._build_cmd("/bin/codex", "hi", "default") == (["/bin/codex", "exec", "-"], "hi")
+    assert codex._build_cmd("/bin/codex", "hi", None) == (["/bin/codex", "exec", "--skip-git-repo-check", "-"], "hi")
+    assert codex._build_cmd("/bin/codex", "hi", "default") == (["/bin/codex", "exec", "--skip-git-repo-check", "-"], "hi")
     assert codex._build_cmd("/bin/codex", "hi", "o3") == (
-        ["/bin/codex", "exec", "-", "-m", "o3"], "hi",
+        ["/bin/codex", "exec", "--skip-git-repo-check", "-", "-m", "o3"], "hi",
     )
     # Cursor isn't documented to read stdin, so its prompt stays on argv and
     # extra_args ride after it (forcing plain-text output).

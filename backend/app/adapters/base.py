@@ -596,7 +596,35 @@ def run_probe(
     problem = command_line_problem(cmd)
     if problem:
         raise OSError("The command is {}.".format(problem))
-    return _run(cmd, timeout=timeout, cwd=cwd, input=input)
+    proc = _run(cmd, timeout=timeout, cwd=cwd, input=input)
+    diagnostics.note(
+        exit_code=proc.returncode,
+        stdout=diagnostics.head_tail(proc.stdout or ""),
+        stderr=diagnostics.head_tail(proc.stderr or ""),
+    )
+    return proc
+
+
+def cli_error_detail(stdout: str, stderr: str, returncode: int) -> str:
+    """Keep the actionable failure ahead of startup warnings and MCP noise."""
+    out = (stdout or "").strip()
+    if out:
+        return out
+    lines = [line.strip() for line in (stderr or "").splitlines() if line.strip()]
+    errors = [line for line in lines if line.lower().startswith(("error:", "fatal:"))]
+    if errors:
+        detail = errors[-1].split(":", 1)[1].strip()
+        try:
+            import json
+
+            body = json.loads(detail)
+            error = body.get("error", body)
+            if isinstance(error, dict) and isinstance(error.get("message"), str):
+                return error["message"]
+        except (ValueError, TypeError, AttributeError):
+            pass
+        return detail
+    return lines[-1] if lines else "exit code {}".format(returncode)
 
 
 #: A research run is minutes, not hours. These bound the two ways an agent CLI
@@ -772,6 +800,5 @@ def stream_process(
 
     if proc.returncode not in (0, None) and not saw_output:
         raise AdapterError(
-            "".join(err_chunks).strip()
-            or "CLI exited with code {}".format(proc.returncode)
+            cli_error_detail("", "".join(err_chunks), proc.returncode)
         )

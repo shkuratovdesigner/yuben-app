@@ -148,7 +148,11 @@ YuBen doesn't care which LLM writes the narrative — the model sits behind one 
 | **Qwen Code** · **GitHub Copilot CLI** · **Amp** | ⚗️ experimental — flags follow each CLI's conventions but aren't confirmed end-to-end |
 | **Gemini CLI** | 🧩 stubbed — interface wired, run surface unfinished; hidden from the picker until it runs |
 
-Model lists are **fetched live** for the API-based adapters — Anthropic (once a key is saved), OpenAI, Gemini, OpenRouter and Ollama — so those pickers show what's actually available today (OpenRouter's and Ollama's need no credential; Ollama lists the models you've pulled). They're filtered to models that can write a report, so embedding, speech and image models don't appear. Claude Code ships a short hardcoded list, and the agent CLIs expose a single `default` entry, since the CLI decides its own model.
+Model lists are **fetched live** for Anthropic, OpenAI, Gemini, OpenRouter and Ollama. Catalogs follow the current key and endpoint and include all SDK pages; non-report models are filtered out. Codex reads its account-visible local catalog. Claude Code offers the rolling `opus`, `sonnet`, `haiku` and `fable` aliases as well as explicit IDs. Other CLIs use their configured `default`. **Use a model ID** in setup to select a new or custom model before it appears in a catalog (except Amp, which owns model selection). Every choice must pass the live check before research.
+
+Offline defaults were reviewed on 2026-11-25: OpenAI `gpt-6.2-sol`, Gemini `gemini-4-hydrogen`, Anthropic `claude-opus-5-5`, and OpenRouter `openai/gpt-6.2-sol`. Explicit saved selections remain unchanged. See [provider compatibility](docs/model-compatibility.md) for sources and validation limits.
+
+**Codex says a current model is unsupported:** update the CLI that YuBen finds on `PATH` with `npm install -g @openai/codex@latest`, then rerun the model check. Updating the desktop app alone does not update a separately installed CLI. YuBen reports the actual CLI error ahead of startup warnings and saves preflight output in the redacted diagnostics.
 
 **Adding your own** is a table row, not a class: append a `CliSpec` to [`backend/app/adapters/cli_agents.py`](backend/app/adapters/cli_agents.py) for an agent CLI, or subclass `OpenAICompatibleAdapter` in [`openai_compatible.py`](backend/app/adapters/openai_compatible.py) for anything speaking the OpenAI protocol (most local servers do). Register it in [`__init__.py`](backend/app/adapters/__init__.py), add a mark to [`adapter-icons.tsx`](frontend/src/app/adapter-icons.tsx), and the UI picks it up automatically via `GET /api/adapters`. **Adapter PRs very welcome** — especially confirmations or fixes for the experimental three.
 
@@ -157,7 +161,7 @@ Whatever the adapter, the [trust rule](#how-it-works) holds — the model only e
 **Test a model in about a minute, without spending YouTube quota:**
 
 ```bash
-python yuben.py smoke --adapter openai-api --model gpt-4o
+python yuben.py smoke --adapter openai-api --model gpt-6.2-sol
 ```
 
 It runs the model check, keyword expansion and the narrative (with its repair

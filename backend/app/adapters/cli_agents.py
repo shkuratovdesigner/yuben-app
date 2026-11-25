@@ -31,6 +31,7 @@ from dataclasses import dataclass, field
 import json
 import os
 from pathlib import Path
+import re
 import tempfile
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
@@ -38,6 +39,7 @@ from app.adapters.base import (
     AdapterError,
     KIND_NOT_INSTALLED,
     AgentAdapter,
+    cli_error_detail,
     run_probe,
     run_version,
     stream_process,
@@ -89,7 +91,8 @@ CLI_SPECS: List[CliSpec] = [
         # `codex exec` is the documented non-interactive mode: streams progress to
         # stderr, prints only the final agent message to stdout. `codex exec
         # --help`: "if `-` is used, instructions are read from stdin".
-        prompt_args=("exec",),
+        # Packaged installs and per-run scratch directories are not Git repos.
+        prompt_args=("exec", "--skip-git-repo-check"),
         prompt_via_stdin=True,
         stdin_args=("-",),
         model_flag="-m",
@@ -217,6 +220,27 @@ class GenericCliAdapter(AgentAdapter):
             "environment check again.".format(self.name, self.binary, self.spec.install_url)
         )
 
+    def _catalog_version(self) -> Optional[str]:
+        if self.id != "codex-cli":
+            return None
+        home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+        try:
+            value = json.loads((home / "models_cache.json").read_text(encoding="utf-8"))
+            version = value.get("client_version") if isinstance(value, dict) else None
+            return version if isinstance(version, str) else None
+        except (OSError, ValueError):
+            return None
+
+    def settings_fingerprint(self, model: str) -> str:
+        path = which(self.binary)
+        try:
+            stamp = Path(path).stat().st_mtime_ns if path else None
+        except OSError:
+            stamp = None
+        return "{}|binary={}|mtime={}|catalog={}".format(
+            super().settings_fingerprint(model), path, stamp, self._catalog_version()
+        )
+
     # -- live "respond hello" probe -----------------------------------------
     def check_env(self, model: Optional[str] = None) -> Dict[str, Any]:
         path = which(self.binary)
@@ -242,8 +266,19 @@ class GenericCliAdapter(AgentAdapter):
         out = (proc.stdout or "").strip()
         if proc.returncode != 0:
             # stdout first — see ClaudeCodeAdapter.check_env for why.
-            err = out or (proc.stderr or "").strip() or "exit code {}".format(proc.returncode)
-            return self._result(False, version, _truncate(self.name + " CLI error: " + err))
+            err = cli_error_detail(out, proc.stderr, proc.returncode)
+            catalog_version = self._catalog_version()
+            def version_tuple(value: Optional[str]) -> Tuple[int, ...]:
+                return tuple(int(n) for n in re.findall(r"\d+", value or "")[:3])
+            if (self.id == "codex-cli" and version and catalog_version
+                    and version_tuple(version) < version_tuple(catalog_version)
+                    and any(marker in err.lower() for marker in
+                            ("model_not_found", "not supported", "unknown model", "does not exist"))):
+                return self._result(False, version,
+                    "Codex CLI {} is older than the model catalog ({}). Update with "
+                    "'npm install -g @openai/codex@latest', then check again. {}".format(
+                        version, catalog_version, _truncate(err, 140)))
+            return self._result(False, version, _truncate(self.name + " error: " + err))
         if not out:
             return self._result(False, version, "{} ran but returned no output.".format(self.name))
 

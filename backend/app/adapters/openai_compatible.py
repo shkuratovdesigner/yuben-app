@@ -83,14 +83,14 @@ _PING_TIMEOUT = 60.0
 # (GPT-4o accepts at most 16,384), and each model already defaults to its own
 # maximum. YUBEN_MAX_OUTPUT_TOKENS sets one when a provider needs it.
 
-# Live model lists are cached per adapter id — GET /api/adapters hits models()
+# Live model lists are cached per adapter, endpoint and credential — GET /api/adapters hits models()
 # for every adapter on every call, and none of these lists move minute to minute.
 _MODEL_TTL_SECONDS = 300.0
 _MODEL_FETCH_TIMEOUT = 3.0
-_model_cache: Dict[str, Tuple[float, List[str]]] = {}
+_model_cache: Dict[Tuple[str, str, str], Tuple[float, List[str]]] = {}
 # Per-model metadata some providers return with the list (OpenRouter: context
-# length, supported parameters, modalities), keyed by adapter id then model id.
-_model_meta: Dict[str, Dict[str, Dict[str, Any]]] = {}
+# length, supported parameters, modalities), scoped like the model catalog.
+_model_meta: Dict[Tuple[str, str, str], Dict[str, Dict[str, Any]]] = {}
 
 _SDK_HINT = (
     "The 'openai' Python SDK isn't installed on the backend. Run "
@@ -261,17 +261,21 @@ class OpenAICompatibleAdapter(AgentAdapter):
     # -- models (live, cached) ----------------------------------------------
     def models(self) -> List[str]:
         """Current model ids, newest fetch preferred, static fallback otherwise."""
-        cached = _model_cache.get(self.id)
+        cache_key = self._catalog_key()
+        cached = _model_cache.get(cache_key)
         if cached and (time.time() - cached[0]) < _MODEL_TTL_SECONDS:
             return list(cached[1])
         try:
             live = [m for m in self._models_live() if self._is_chat_model(m)]
         except Exception:
             live = []
-        result = ["default"] + live if live else list(self.fallback_models)
+        result = list(dict.fromkeys(["default", *live])) if live else list(self.fallback_models)
         if live:
-            _model_cache[self.id] = (time.time(), result)
+            _model_cache[cache_key] = (time.time(), result)
         return result
+
+    def _catalog_key(self) -> Tuple[str, str, str]:
+        return self.id, self._base_url(), key_digest(self._stored_key())
 
     def _models_live(self) -> List[str]:
         """Ask the provider for its model ids. Empty list ⇒ use the fallback."""
@@ -282,7 +286,7 @@ class OpenAICompatibleAdapter(AgentAdapter):
             return []
         client = self._client(key)
         page = client.with_options(timeout=_MODEL_FETCH_TIMEOUT, max_retries=0).models.list()
-        ids = [str(m.id) for m in getattr(page, "data", []) or [] if getattr(m, "id", None)]
+        ids = [str(m.id) for m in _model_entries(page) if getattr(m, "id", None)]
         return sorted(ids)
 
     # -- live "respond hello" probe -----------------------------------------
@@ -374,12 +378,13 @@ class OpenAICompatibleAdapter(AgentAdapter):
         selection by reading it from the stored config (fresh per call →
         thread-safe across concurrent runs); "default"/unset falls back.
         """
-        if model and model != "default":
-            return model
+        if model is not None:
+            return model if model and model != "default" else self.default_model
         try:
             from app.store import config_store
 
-            cfg_model = config_store.get_config().model
+            config = config_store.get_config()
+            cfg_model = config.model if config.adapter == self.id else None
         except Exception:  # pragma: no cover - config always present in-app
             cfg_model = None
         if cfg_model and cfg_model != "default":
@@ -493,8 +498,8 @@ class OpenAIAdapter(OpenAICompatibleAdapter):
     base_url = "https://api.openai.com/v1"
     base_url_env = "YUBEN_OPENAI_BASE_URL"
     provider_label = "OpenAI"
-    default_model = "gpt-4o-mini"
-    fallback_models = ["default", "gpt-4o", "gpt-4o-mini"]
+    default_model = "gpt-6.2-sol"
+    fallback_models = ["default", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6-luna"]
     key_hint = "Paste your OpenAI API key above, then run the check again."
     cap_param = "max_completion_tokens"
     # Listed by /v1/models but not chat-completions report writers: embeddings,
@@ -502,7 +507,7 @@ class OpenAIAdapter(OpenAICompatibleAdapter):
     non_chat_markers = (
         "embedding", "tts", "whisper", "transcribe", "audio", "realtime",
         "dall-e", "image", "sora", "moderation", "search", "computer-use",
-        "codex", "deep-research", "-instruct", "-pro",
+        "codex", "deep-research", "-instruct", "-pro", "gpt-live", "cyber",
     )
 
     def _stored_key(self) -> Optional[str]:
@@ -531,8 +536,8 @@ class GeminiAdapter(OpenAICompatibleAdapter):
     base_url = "https://generativelanguage.googleapis.com/v1beta/openai/"
     base_url_env = "YUBEN_GEMINI_BASE_URL"
     provider_label = "Google Gemini"
-    default_model = "gemini-2.5-flash"
-    fallback_models = ["default", "gemini-2.5-pro", "gemini-2.5-flash", "gemini-2.5-flash-lite"]
+    default_model = "gemini-4-hydrogen"
+    fallback_models = ["default", "gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon", "gemini-4-argon"]
     key_hint = "Paste your Gemini API key above, then run the check again."
     non_chat_markers = (
         "embed", "imagen", "veo", "aqa", "tts", "image", "audio", "live",
@@ -564,7 +569,7 @@ class OpenRouterAdapter(OpenAICompatibleAdapter):
     base_url = "https://openrouter.ai/api/v1"
     base_url_env = "YUBEN_OPENROUTER_BASE_URL"
     provider_label = "OpenRouter"
-    default_model = "openai/gpt-4o-mini"
+    default_model = "openai/gpt-6.2-sol"
     fallback_models = ["default"]
     key_hint = "Paste your OpenRouter API key above, then run the check again."
 
@@ -580,16 +585,16 @@ class OpenRouterAdapter(OpenAICompatibleAdapter):
         client = self._client(self._stored_key() or "public")
         page = client.with_options(timeout=_MODEL_FETCH_TIMEOUT, max_retries=0).models.list()
         meta: Dict[str, Dict[str, Any]] = {}
-        for m in getattr(page, "data", []) or []:
+        for m in _model_entries(page):
             if getattr(m, "id", None):
                 meta[str(m.id)] = _as_dict(m)
-        _model_meta[self.id] = meta
+        _model_meta[self._catalog_key()] = meta
         return sorted(meta)
 
     def _meta(self, model: str) -> Dict[str, Any]:
-        if self.id not in _model_meta:
+        if self._catalog_key() not in _model_meta:
             self.models()  # fills the metadata as a side effect
-        return _model_meta.get(self.id, {}).get(model, {})
+        return _model_meta.get(self._catalog_key(), {}).get(model, {})
 
     def _is_chat_model(self, model_id: str) -> bool:
         outputs = (self._meta(model_id).get("architecture") or {}).get("output_modalities")
@@ -654,7 +659,7 @@ class OllamaAdapter(OpenAICompatibleAdapter):
         and only then to the static hint.
         """
         resolved = super()._resolve_model(model)
-        if resolved != self.default_model:
+        if (model and model != "default") or resolved != self.default_model:
             return resolved
         local = [m for m in self.models() if m != "default"]
         return local[0] if local else self.default_model
@@ -675,7 +680,7 @@ class OllamaAdapter(OpenAICompatibleAdapter):
             resolved = self._resolve_model(model)
         except Exception:
             return None
-        cached = _ollama_context.get(resolved)
+        cached = _ollama_context.get((self._native_url(), resolved))
         if cached and (time.time() - cached[0]) < _MODEL_TTL_SECONDS:
             return cached[1]
         try:
@@ -699,7 +704,7 @@ class OllamaAdapter(OpenAICompatibleAdapter):
             None,
         )
         if window:
-            _ollama_context[resolved] = (time.time(), window)
+            _ollama_context[(self._native_url(), resolved)] = (time.time(), window)
         return window
 
     def _options(self, prompt: str, model: str) -> Dict[str, Any]:
@@ -764,7 +769,7 @@ class OllamaAdapter(OpenAICompatibleAdapter):
 _OLLAMA_MIN_CTX = 8192
 # Generous: a local model on a laptop can take minutes to load and answer.
 _OLLAMA_TIMEOUT = 900.0
-_ollama_context: Dict[str, Tuple[float, int]] = {}
+_ollama_context: Dict[Tuple[str, str], Tuple[float, int]] = {}
 
 
 def _ollama_error(status: int, body: str) -> AdapterError:
@@ -894,3 +899,10 @@ _OPENAI_CHAT_IDS = re.compile(r"^(ft:)?(gpt-|chatgpt-|o\d)")
 _OPENAI_JSON_OBJECT_ONLY = ("gpt-3.5", "gpt-4-", "gpt-4o-2024-05-13")
 # "gemini-2.5-flash" or "models/gemini-2.5-flash" -> major version 2.
 _GEMINI_VERSION = re.compile(r"^(?:models/)?gemini-(\d+)")
+
+
+def _model_entries(page: Any) -> Any:
+    """SDK pages auto-paginate; data-only compatible clients still work."""
+    if hasattr(page, "__iter__"):
+        return iter(page)
+    return getattr(page, "data", []) or []

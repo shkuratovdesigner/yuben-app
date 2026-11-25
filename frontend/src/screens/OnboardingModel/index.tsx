@@ -18,6 +18,7 @@ import {
 import type { Adapter, KeyProvider } from '@/lib/types'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
+import { Input } from '@/components/ui/input'
 import {
   Select,
   SelectContent,
@@ -223,10 +224,11 @@ export default function OnboardingModel() {
   useEffect(() => {
     if (selectedAdapter && !FEATURED_SET.has(selectedAdapter)) setShowMore(true)
   }, [selectedAdapter])
-  const models =
+  const availableModels =
     selectedAdapterData && selectedAdapterData.models.length > 0
       ? selectedAdapterData.models
       : ['default']
+  const models = [...new Set([...availableModels, selectedModel])]
 
   async function selectAdapter(id: string) {
     if (id === selectedAdapter) return
@@ -236,6 +238,8 @@ export default function OnboardingModel() {
   }
 
   async function changeModel(model: string) {
+    if (model === selectedModel) return
+    setEnvPassed(false)
     await saveConfig({ model })
   }
 
@@ -331,6 +335,29 @@ export default function OnboardingModel() {
             ))}
           </SelectContent>
         </Select>
+        {selectedAdapter && selectedAdapter !== 'amp-cli' ? (
+          <details key={selectedAdapter} className="text-sm text-brand-muted">
+            <summary className="cursor-pointer">Use a model ID</summary>
+            <form
+              className="mt-3 flex gap-2"
+              onSubmit={async (event) => {
+                event.preventDefault()
+                const form = event.currentTarget
+                const model = String(new FormData(form).get('modelId') ?? '').trim()
+                if (model) await changeModel(model)
+              }}
+            >
+              <Input
+                name="modelId"
+                aria-label="Model ID"
+                placeholder="Enter a model ID from your provider"
+                required
+                autoComplete="off"
+              />
+              <Button type="submit" variant="secondary">Use model</Button>
+            </form>
+          </details>
+        ) : null}
       </div>
 
       {/* Connect step — a key-paste + live ping for the API paths, a CLI probe

@@ -108,8 +108,8 @@ def test_failed_run_writes_a_redacted_log():
     assert data["adapter"] == "openai-api" and data["model"] == "gpt-test"
     assert data["request"]["query"] == "how to promote your airbnb"
     assert data["outcome"]["code"] == "invalid_output"
-    assert [s["name"] for s in data["steps"]] == ["expand", "narrative", "repair"]
-    narrative = data["steps"][1]
+    assert [s["name"] for s in data["steps"]] == ["preflight", "expand", "narrative", "repair"]
+    narrative = data["steps"][2]
     assert narrative["prompt_chars"] > 0
     assert narrative["raw"]["head"].startswith("I could not do that.")
     assert narrative["parse_error"] == "No JSON object was found in the agent output."
@@ -136,7 +136,7 @@ def test_successful_run_is_logged_too():
     run_id = _run(_ApiAdapter(good))
     data = diagnostics.load(run_id)
     assert data["outcome"]["phase"] == "done" and data["outcome"]["code"] is None
-    assert [s["name"] for s in data["steps"]] == ["expand", "narrative"]
+    assert [s["name"] for s in data["steps"]] == ["preflight", "expand", "narrative"]
 
 
 def test_raw_answer_keeps_only_head_and_tail():

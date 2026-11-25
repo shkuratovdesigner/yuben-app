@@ -22,6 +22,7 @@ from app.adapters.base import (
     AdapterError,
     KIND_NOT_INSTALLED,
     AgentAdapter,
+    cli_error_detail,
     remedy,
     run_probe,
     run_version,
@@ -62,6 +63,11 @@ class ClaudeCodeAdapter(AgentAdapter):
     # model unset so the CLI uses whatever the user configured.
     _MODELS: List[str] = [
         "default",
+        "opus",
+        "sonnet",
+        "haiku",
+        "fable",
+        "claude-fable-5-2",
         "claude-opus-5-5",
         "claude-sonnet-5-5",
         "claude-haiku-5-5",
@@ -174,7 +180,7 @@ class ClaudeCodeAdapter(AgentAdapter):
             # ("Failed to authenticate. API Error: 401 …"), while stderr carries
             # only incidental warnings. Preferring stderr hid the one message the
             # user can act on. Fall back to stderr for crashes that print nothing.
-            err = out or (proc.stderr or "").strip() or "exit code {}".format(proc.returncode)
+            err = cli_error_detail(out, proc.stderr, proc.returncode)
             lowered = err.lower()
             if any(marker in lowered for marker in _AUTH_MARKERS):
                 return self._auth_failure(version, err)
