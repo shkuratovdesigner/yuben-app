@@ -288,6 +288,7 @@ def run_pipeline(
             count_key: kept_by_duration,
             "curated": curated,
             "promoted_excluded": promoted_dropped,
+            "audio_language_excluded": raw.get("audio_language_excluded", 0),
             "off_region": off_region_in_head,
             "country_undeclared": undeclared_in_head,
         },

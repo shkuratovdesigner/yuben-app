@@ -46,6 +46,7 @@ from youtube_research.youtube_api import (
     build_service,
     search_videos,
     get_video_details,
+    has_english_audio,
     handle_http_error,
     http_error_note,
 )
@@ -197,6 +198,9 @@ def run(
     ]
     log(f"long-form (>= {MIN_LONG_SECONDS}s): {len(longform)}")
 
+    duration_matches = len(longform)
+    longform = [video for video in longform if has_english_audio(video)]
+
     # Channel stats for virality signal
     chan_stats = get_channel_stats([v["channel_id"] for v in longform])
 
@@ -247,7 +251,8 @@ def run(
         "keywords": keywords,
         "total_search_unique": len(search_rows),
         "total_details": len(details),
-        "total_longform": len(longform),
+        "total_longform": duration_matches,
+        "audio_language_excluded": duration_matches - len(longform),
         "videos": rows,
     }
 

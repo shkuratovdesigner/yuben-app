@@ -736,6 +736,13 @@ def run_research_job(
         _check_cancel(run_id)
         _emit(run_id, "scoring", counts=counts)
         if not videos:
+            filter_counts = meta.get("counts", {}) if isinstance(meta, dict) else {}
+            language_excluded = filter_counts.get("audio_language_excluded", 0)
+            if language_excluded and language_excluded == filter_counts.get(request.format):
+                raise _NoResults(
+                    "No matching videos had English listed as their default audio language. "
+                    "Try a broader topic or date range."
+                )
             raise _NoResults(
                 "No standout videos matched those filters. Try a broader date "
                 "range or lower the outperformance bar."

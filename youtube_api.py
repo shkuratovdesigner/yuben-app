@@ -216,12 +216,8 @@ def search_videos(
     relevance_language : str
         ISO 639-1 language (e.g. 'en'). Biases toward that language.
 
-    Both hints are *soft*: YouTube treats them as relevance signals, not
-    filters, so neither one excludes anything on its own. In particular
-    ``relevance_language='en'`` will not narrow results to the US/EU — India is
-    one of the largest English-language markets on the platform. The hard-ish
-    signal is the channel's declared country, applied downstream as a ranking
-    preference in ``app/pipeline/params.py``.
+    The language hint sets search relevance. The research scripts separately
+    require English default audio from video details before ranking candidates.
 
     API cost: 100 units per call.
     """
@@ -287,7 +283,7 @@ def get_video_details(video_ids: list) -> list:
     list[dict]
         Each dict contains: video_id, title, channel_id, channel_title,
         view_count (int), like_count (int), comment_count (int),
-        published_at, description, duration_seconds (int).
+        published_at, description, default_audio_language, duration_seconds (int).
 
     API cost: 1 unit per batch of up to 50 IDs.
     """
@@ -329,6 +325,7 @@ def get_video_details(video_ids: list) -> list:
                     "comment_count": int(stats.get("commentCount", 0)),
                     "published_at": snippet.get("publishedAt", ""),
                     "description": snippet.get("description", ""),
+                    "default_audio_language": snippet.get("defaultAudioLanguage", ""),
                     "duration_seconds": parse_duration(
                         content.get("duration", "")
                     ),
@@ -341,6 +338,12 @@ def get_video_details(video_ids: list) -> list:
 # ---------------------------------------------------------------------------
 # Filtering
 # ---------------------------------------------------------------------------
+
+def has_english_audio(video: dict) -> bool:
+    """Require English on the default audio track, including regional variants."""
+    language = (video.get("default_audio_language") or "").strip().lower()
+    return language.split("-", 1)[0] == "en"
+
 
 def filter_long_form(videos: list) -> list:
     """Filter out short-form videos (Shorts).

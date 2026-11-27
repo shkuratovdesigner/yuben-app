@@ -58,6 +58,46 @@ def test_import_plumbing_resolves_youtube_research(monkeypatch):
     assert "Business Automation" not in str(cfg.PROJECT_ROOT)
 
 
+@pytest.mark.parametrize("fmt,duration", [("longform", "PT12M"), ("shorts", "PT45S")])
+def test_research_requires_english_default_audio(monkeypatch, fmt, duration):
+    import importlib
+    from unittest.mock import Mock
+
+    import app.pipeline as pipeline
+    import youtube_research.youtube_api as youtube
+
+    script = importlib.import_module(fmt + "_research")
+    snippets = {
+        "english0001": {"defaultAudioLanguage": "en"},
+        "english0002": {"defaultAudioLanguage": "en-GB", "defaultLanguage": "de"},
+        "KR57IQdXpa4": {"defaultAudioLanguage": "ml", "defaultLanguage": "en"},
+        "unknown0001": {"defaultLanguage": "en"},
+        "unknown0002": {"defaultAudioLanguage": "und"},
+    }
+    items = [
+        {
+            "id": vid,
+            "snippet": {"title": "Online business ideas", "channelId": vid, **snippet},
+            "contentDetails": {"duration": duration},
+            "statistics": {"viewCount": "1000", "likeCount": "50"},
+        }
+        for vid, snippet in snippets.items()
+    ]
+    service = Mock()
+    service.videos.return_value.list.return_value.execute.return_value = {"items": items}
+    monkeypatch.setattr(youtube, "build_service", lambda: service)
+    monkeypatch.setattr(script, "search_videos", lambda *a, **kw: [{"video_id": v} for v in snippets])
+    stats = Mock(return_value={})
+    monkeypatch.setattr(script, "get_channel_stats", stats)
+    monkeypatch.setattr("app.store.secrets.get_youtube_key", lambda: "test")
+
+    videos, meta = pipeline.run_pipeline(_request(format=fmt, outperformance="any"))
+    assert {v["video_id"] for v in videos} == {"english0001", "english0002"}
+    assert meta["counts"]["audio_language_excluded"] == 3
+    assert meta["counts"][fmt] == 5
+    stats.assert_called_once_with(["english0001", "english0002"])
+
+
 def test_transcript_module_resolves(monkeypatch):
     monkeypatch.setenv("YOUTUBE_API_KEY", "test-plumbing")
     import app.pipeline  # noqa: F401

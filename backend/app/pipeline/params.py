@@ -54,19 +54,8 @@ _FORMAT_FILTER_LABEL = {
 }
 
 # --- Region preference -----------------------------------------------------
-# YouTube search has no region *filter*, only relevance hints, and the strongest
-# of those (relevanceLanguage="en") does not do what it looks like it does:
-# India is one of the largest English-language markets on the platform, so "en"
-# happily returns the ₹-denominated AI-automation content it was meant to
-# exclude. The only durable signal is the channel's self-declared country, which
-# `get_channel_stats` already receives for free in the `snippet` part.
-#
-# That field is OPTIONAL, though — a large share of legitimate channels leave it
-# blank — so it drives a ranking PREFERENCE, never a filter. Off-region videos
-# sink; they are not deleted. Undeclared channels sit in the middle so a blank
-# field never costs a good channel its place.
-#
-# Tune the research region by editing these two sets.
+# Among videos with English default audio, prefer channels from these markets.
+# Channel country is optional and describes the creator, not their audience.
 CORE_ENGLISH_COUNTRIES = frozenset({"US", "GB", "CA", "AU", "IE", "NZ"})
 EUROPE_COUNTRIES = frozenset(
     {
@@ -145,7 +134,7 @@ def _ranking_label(outperformance: str, vsr_floor: Optional[float]) -> str:
         base = f"VSR ≥ {vsr_floor:g}×, ranked by views"
     else:
         base = "by views; VSR shown"
-    return f"{base} — US/Europe channels first, promoted excluded"
+    return f"{base} — English audio, US/Europe channels first, promoted excluded"
 
 
 def map_request_to_params(
